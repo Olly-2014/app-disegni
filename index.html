@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Creature di Carta</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #0e0f12;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    touch-action: none;
+  }
+  #canvas { display: block; width: 100%; height: 100%; background: #16181d; }
+
+  #toolbar {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    padding: 10px 14px calc(14px + env(safe-area-inset-bottom));
+    display: flex; align-items: center; gap: 10px;
+    background: linear-gradient(to top, rgba(10,11,13,0.95), rgba(10,11,13,0.75));
+    backdrop-filter: blur(10px);
+    z-index: 10;
+  }
+  #toolbar button {
+    flex: none; border: none; border-radius: 12px;
+    padding: 10px 14px; font-size: 14px; font-weight: 600;
+    background: #2a2d35; color: #eee; cursor: pointer;
+  }
+  #toolbar button:active { background: #3a3e48; }
+  #colorRow { display: flex; gap: 8px; flex: 1; overflow-x: auto; }
+  .swatch {
+    width: 30px; height: 30px; border-radius: 50%; flex: none;
+    border: 2px solid rgba(255,255,255,0.15);
+  }
+  .swatch.active { border-color: #fff; }
+
+  #hint {
+    position: fixed; top: calc(14px + env(safe-area-inset-top)); left: 0; right: 0;
+    text-align: center; color: rgba(255,255,255,0.45); font-size: 13px;
+    pointer-events: none; transition: opacity 0.4s;
+  }
+
+  /* ---- pannello disegno in attesa (countdown) ---- */
+  #pendingPanel {
+    position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%);
+    display: none; align-items: center; gap: 10px;
+    background: rgba(20,22,27,0.95); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 999px; padding: 8px 10px 8px 14px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.4);
+    z-index: 20; white-space: nowrap;
+  }
+  #pendingPanel.show { display: flex; }
+  #pendingText { color: #ddd; font-size: 13px; font-weight: 600; min-width: 128px; }
+  #pendingPanel button {
+    border: none; border-radius: 999px; padding: 8px 12px; font-size: 13px; font-weight: 700;
+    cursor: pointer;
+  }
+  #cancelCountdownBtn { background: #3a3e48; color: #ddd; }
+  #finalizeBtn { background: #4dd0e1; color: #06292e; }
+  #cancelCountdownBtn.hidden { display: none; }
+  #finalizeBtn:disabled { opacity: 0.5; }
+  #aiToggleBtn.on { background: #6a8dff; color: #06123a; }
+
+  #keyOverlay {
+    position: fixed; inset: 0; z-index: 50; display: none;
+    background: rgba(0,0,0,0.6); align-items: center; justify-content: center;
+    padding: 24px;
+  }
+  #keyOverlay.show { display: flex; }
+  #keyBox {
+    background: #1b1d23; border-radius: 16px; padding: 20px;
+    width: 100%; max-width: 360px; box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+  }
+  #keyBox h3 { color: #fff; font-size: 16px; margin-bottom: 8px; }
+  #keyBox p { color: #aaa; font-size: 13px; margin-bottom: 14px; line-height: 1.4; }
+  #keyInput {
+    width: 100%; padding: 12px; border-radius: 10px; border: 1px solid #3a3e48;
+    background: #111319; color: #fff; font-size: 14px; margin-bottom: 14px;
+  }
+  #keyButtons { display: flex; gap: 10px; }
+  #keyButtons button {
+    flex: 1; border: none; border-radius: 10px; padding: 11px; font-size: 14px; font-weight: 700;
+  }
+  #keySaveBtn { background: #4dd0e1; color: #06292e; }
+  #keyCancelBtn { background: #2a2d35; color: #ddd; }
+  #creatureLabel {
+    position: fixed; pointer-events: none; z-index: 15;
+    color: #fff; font-size: 13px; font-weight: 700;
+    background: rgba(0,0,0,0.55); padding: 3px 8px; border-radius: 8px;
+    transform: translate(-50%, -100%); transition: opacity 0.4s; opacity: 0;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="canvas"></canvas>
+<div id="hint">Disegna qualunque cosa con il dito — prenderà vita da sola.</div>
+
+<div id="pendingPanel">
+  <span id="pendingText">Si anima tra 10s</span>
+  <button id="cancelCountdownBtn">Annulla</button>
+  <button id="finalizeBtn">Dai vita ora</button>
+</div>
+
+<div id="creatureLabel"></div>
+
+<div id="keyOverlay">
+  <div id="keyBox">
+    <h3>Chiave API NVIDIA</h3>
+    <p>Incollala qui (la trovi su build.nvidia.com → Settings → API Keys). Resta salvata solo su questo dispositivo.</p>
+    <input id="keyInput" type="text" placeholder="nvapi-..." autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div id="keyButtons">
+      <button id="keyCancelBtn">Annulla</button>
+      <button id="keySaveBtn">Salva e attiva</button>
+    </div>
+  </div>
+</div>
+
+<div id="toolbar">
+  <div id="colorRow"></div>
+  <button id="aiToggleBtn">🧠 IA</button>
+  <button id="clearBtn">Pulisci</button>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  const hint = document.getElementById('hint');
+  const pendingPanel = document.getElementById('pendingPanel');
+  const pendingText = document.getElementById('pendingText');
+  const cancelCountdownBtn = document.getElementById('cancelCountdownBtn');
+  const finalizeBtn = document.getElementById('finalizeBtn');
+
+  function resize() {
+    canvas.width = innerWidth * devicePixelRatio;
+    canvas.height = innerHeight * devicePixelRatio;
+    canvas.style.width = innerWidth + 'px';
+    canvas.style.height = innerHeight + 'px';
+    ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  // ---------- Palette ----------
+  const PALETTE = ['#ff5d5d', '#ffb648', '#ffe14d', '#73e36b', '#4dd0e1', '#6a8dff', '#c17bff', '#ffffff'];
+  let currentColor = PALETTE[0];
+  const colorRow = document.getElementById('colorRow');
+  PALETTE.forEach((c, i) => {
+    const sw = document.createElement('div');
+    sw.className = 'swatch' + (i === 0 ? ' active' : '');
+    sw.style.background = c;
+    sw.addEventListener('click', () => {
+      currentColor = c;
+      [...colorRow.children].forEach(ch => ch.classList.remove('active'));
+      sw.classList.add('active');
+    });
+    colorRow.appendChild(sw);
+  });
+
+  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+  function shade(hex, percent) {
+    const n = parseInt(hex.slice(1), 16);
+    let r = (n >> 16) + percent, g = ((n >> 8) & 0xff) + percent, b = (n & 0xff) + percent;
+    r = Math.max(0, Math.min(255, r)); g = Math.max(0, Math.min(255, g)); b = Math.max(0, Math.min(255, b));
+    return `rgb(${r},${g},${b})`;
+  }
+  function simplify(pts, minDist, cap) {
+    const out = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {
+      if (dist(pts[i], out[out.length - 1]) >= minDist) out.push(pts[i]);
+    }
+    if (out.length > cap) {
+      const step = Math.ceil(out.length / cap);
+      return out.filter((_, i) => i % step === 0);
+    }
+    return out;
+  }
+
+  // ================= FISICA SOFT-BODY (Verlet) =================
+  // Una creatura puo' nascere da PIU' tratti separati (es. testa + corpo +
+  // braccia + gambe di un omino): ogni tratto resta il suo "pezzo" per il
+  // disegno (chiuso e riempito se e' un blob, linea spessa se e' aperto),
+  // ma tutti i punti condividono la stessa mesh fisica — collegati al
+  // centro comune e "cuciti" insieme dove due tratti si toccano — cosi'
+  // l'intera figura si muove e respira come un corpo unico.
+
+  const DAMPING = 0.965;
+  const CONSTRAINT_ITERATIONS = 4;
+  const PULSE_SPEED = 2.2;
+  const PULSE_AMOUNT = 0.045;
+  const STITCH_DIST = 34; // entro questa distanza, due estremi di tratti diversi vengono "cuciti"
+  const CLOSED_DIST = 36; // entro questa distanza inizio/fine dello stesso tratto, viene considerato un blob chiuso
+  const COMPACT_RADIUS = 85; // oltre questa distanza dal centro comune, un tratto viene "tirato" piu' vicino agli altri
+
+  class Creature {
+    constructor(strokes, color) {
+      this.color = color;
+      this.alive = true;
+      this.birth = performance.now();
+
+      this.points = [];
+      this.strokesMeta = []; // { startIdx, endIdx, closed }
+      const endpoints = []; // per lo "stitching" tra tratti diversi: { idx, isStart }
+
+      strokes.forEach(raw => {
+        const simp = simplify(raw, 9, 34);
+        if (simp.length < 2) return;
+        const startIdx = this.points.length;
+        simp.forEach(p => this.points.push({ x: p.x, y: p.y, oldX: p.x, oldY: p.y }));
+        const endIdx = this.points.length - 1;
+        const closed = dist(this.points[startIdx], this.points[endIdx]) < CLOSED_DIST && (endIdx - startIdx) > 2;
+        this.strokesMeta.push({ startIdx, endIdx, closed });
+        endpoints.push({ idx: startIdx, strokeIdx: this.strokesMeta.length - 1 });
+        endpoints.push({ idx: endIdx, strokeIdx: this.strokesMeta.length - 1 });
+      });
+
+      if (this.points.length < 3) { this.alive = false; return; }
+
+      // centro di massa provvisorio (su tutti i tratti insieme, prima di compattare)
+      let prelimX = 0, prelimY = 0;
+      this.points.forEach(p => { prelimX += p.x; prelimY += p.y; });
+      prelimX /= this.points.length; prelimY /= this.points.length;
+
+      // Compattazione: se un tratto (es. un pezzo disegnato separato nella
+      // stessa sessione) e' troppo lontano dal centro, lo SPOSTO fisicamente
+      // piu' vicino UNA SOLA VOLTA, prima di costruire i vincoli — cosi' la
+      // forma arriva gia' compatta e coerente, senza tensioni in corso che la
+      // farebbero attorcigliare. E' una traslazione rigida: ogni punto del
+      // tratto si muove della stessa quantita', quindi la forma interna resta
+      // perfettamente intatta, solo piu' vicina alle altre.
+      this.strokesMeta.forEach(sm => {
+        let lcx = 0, lcy = 0, count = sm.endIdx - sm.startIdx + 1;
+        for (let i = sm.startIdx; i <= sm.endIdx; i++) { lcx += this.points[i].x; lcy += this.points[i].y; }
+        lcx /= count; lcy /= count;
+        const d = dist({ x: lcx, y: lcy }, { x: prelimX, y: prelimY });
+        if (d > COMPACT_RADIUS) {
+          const factor = 1 - COMPACT_RADIUS / d;
+          const tx = (prelimX - lcx) * factor, ty = (prelimY - lcy) * factor;
+          for (let i = sm.startIdx; i <= sm.endIdx; i++) {
+            this.points[i].x += tx; this.points[i].y += ty;
+            this.points[i].oldX += tx; this.points[i].oldY += ty;
+          }
+        }
+      });
+
+      // centro di massa definitivo, calcolato DOPO la compattazione
+      this.cx = 0; this.cy = 0;
+      this.points.forEach(p => { this.cx += p.x; this.cy += p.y; });
+      this.cx /= this.points.length; this.cy /= this.points.length;
+      this.centerPoint = { x: this.cx, y: this.cy, oldX: this.cx, oldY: this.cy };
+
+      this.edges = [];
+
+      // vincoli interni ad ogni tratto (sequenziali) + chiusura se e' un blob
+      this.strokesMeta.forEach(sm => {
+        for (let i = sm.startIdx; i < sm.endIdx; i++) {
+          this.edges.push({ p1: this.points[i], p2: this.points[i + 1], rest: dist(this.points[i], this.points[i + 1]), radial: false });
+        }
+        if (sm.closed) {
+          this.edges.push({ p1: this.points[sm.endIdx], p2: this.points[sm.startIdx], rest: dist(this.points[sm.endIdx], this.points[sm.startIdx]), radial: false });
+        }
+      });
+
+      // cucitura tra tratti diversi i cui estremi si toccano (es. braccio che tocca il busto)
+      for (let i = 0; i < endpoints.length; i++) {
+        for (let j = i + 1; j < endpoints.length; j++) {
+          if (endpoints[i].strokeIdx === endpoints[j].strokeIdx) continue;
+          const a = this.points[endpoints[i].idx], b = this.points[endpoints[j].idx];
+          const d = dist(a, b);
+          if (d < STITCH_DIST) {
+            this.edges.push({ p1: a, p2: b, rest: d, radial: false });
+          }
+        }
+      }
+
+      // vincoli radiali al centro: tengono insieme il corpo e danno il respiro
+      this.points.forEach(p => {
+        this.edges.push({ p1: p, p2: this.centerPoint, rest: dist(p, this.centerPoint), radial: true });
+      });
+
+      // il leader e' il primo punto del primo tratto (di solito la testa, se disegni un omino partendo da li')
+      this.leader = this.points[0];
+
+      this.radius = Math.max(...this.points.map(p => dist(p, this.centerPoint))) || 20;
+
+      this.target = this.randomTarget();
+      this.speed = 0.35 + Math.random() * 0.35;
+      this.nextDecision = 0;
+    }
+
+    randomTarget() {
+      const margin = this.radius + 20;
+      return {
+        x: margin + Math.random() * (innerWidth - margin * 2),
+        y: margin + Math.random() * (innerHeight - margin * 2)
+      };
+    }
+
+    steer(now) {
+      if (now > this.nextDecision) {
+        if (Math.random() < 0.25) {
+          this.target = { ...this.leader };
+          this.nextDecision = now + 600 + Math.random() * 900;
+        } else {
+          this.target = this.randomTarget();
+          this.nextDecision = now + 1800 + Math.random() * 2600;
+        }
+      }
+      const dx = this.target.x - this.leader.x;
+      const dy = this.target.y - this.leader.y;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d > 4) {
+        this.leader.x += (dx / d) * this.speed;
+        this.leader.y += (dy / d) * this.speed;
+      }
+    }
+
+    fleeFrom(px, py) {
+      const dx = this.leader.x - px, dy = this.leader.y - py;
+      const d = Math.hypot(dx, dy) || 1;
+      this.target = { x: this.leader.x + (dx / d) * 160, y: this.leader.y + (dy / d) * 160 };
+      this.nextDecision = performance.now() + 1200;
+    }
+
+    update(now) {
+      this.steer(now);
+      const pulse = 1 + Math.sin((now - this.birth) / 1000 * PULSE_SPEED) * PULSE_AMOUNT;
+
+      [...this.points, this.centerPoint].forEach(p => {
+        if (p === this.leader) return;
+        const vx = (p.x - p.oldX) * DAMPING;
+        const vy = (p.y - p.oldY) * DAMPING;
+        p.oldX = p.x; p.oldY = p.y;
+        p.x += vx; p.y += vy;
+      });
+      this.leader.oldX = this.leader.x; this.leader.oldY = this.leader.y;
+
+      for (let it = 0; it < CONSTRAINT_ITERATIONS; it++) {
+        this.edges.forEach(e => {
+          const rest = e.radial ? e.rest * pulse : e.rest;
+          const dx = e.p2.x - e.p1.x, dy = e.p2.y - e.p1.y;
+          const d = Math.hypot(dx, dy) || 0.0001;
+          const diff = (d - rest) / d;
+          // il vincolo "radiale" verso il centro resta morbido (correzione parziale):
+          // tiene insieme la forma senza litigare con i vincoli del contorno su
+          // sagome lunghe e sottili, evitando che si accartoccino su se stesse.
+          const strength = e.radial ? 0.18 : 0.5;
+          const mx = dx * strength * diff, my = dy * strength * diff;
+          if (e.p1 !== this.leader) { e.p1.x += mx; e.p1.y += my; }
+          if (e.p2 !== this.leader) { e.p2.x -= mx; e.p2.y -= my; }
+        });
+      }
+
+      const m = 10;
+      this.points.forEach(p => {
+        if (p.x < m) p.x = m; if (p.x > innerWidth - m) p.x = innerWidth - m;
+        if (p.y < m) p.y = m; if (p.y > innerHeight - m) p.y = innerHeight - m;
+      });
+    }
+
+    draw(ctx) {
+      const fillGrad = ctx.createLinearGradient(0, this.centerPoint.y - this.radius, 0, this.centerPoint.y + this.radius);
+      fillGrad.addColorStop(0, shade(this.color, 25));
+      fillGrad.addColorStop(1, shade(this.color, -20));
+
+      this.strokesMeta.forEach(sm => {
+        const pts = this.points.slice(sm.startIdx, sm.endIdx + 1);
+        if (pts.length < 2) return;
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+
+        if (sm.closed) {
+          ctx.closePath();
+          ctx.fillStyle = fillGrad;
+          ctx.fill();
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = shade(this.color, -35);
+          ctx.stroke();
+        } else {
+          ctx.lineWidth = 10;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = this.color;
+          ctx.stroke();
+        }
+      });
+    }
+  }
+
+  // ================= RICONOSCIMENTO IA (NVIDIA NIM, modello con visione) =================
+  // Se attivo e viene riconosciuto un animale preciso tra quelli noti, il
+  // disegno viene sostituito da una sagoma dell'animale vero (invece di
+  // prendere vita cosi' com'e') — stessa fisica/motore di prima, cambia solo
+  // la forma di partenza.
+  const AI_KEY_STORAGE = 'creatureVitaNvidiaKey';
+  const AI_ON_STORAGE = 'creatureVitaAiOn';
+  const NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
+  const ANIMAL_LIST = ['gatto', 'cane', 'uccello', 'pesce', 'tartaruga', 'ragno'];
+  const ANIMAL_COLORS = { gatto: '#ffa64d', cane: '#c88b5a', uccello: '#4dd0e1', pesce: '#4da6ff', tartaruga: '#6b9e4d', ragno: '#4a4a52' };
+  const ANIMAL_LABELS = { gatto: '🐱 Gatto', cane: '🐶 Cane', uccello: '🐦 Uccello', pesce: '🐟 Pesce', tartaruga: '🐢 Tartaruga', ragno: '🕷️ Ragno' };
+
+  const aiToggleBtn = document.getElementById('aiToggleBtn');
+  const creatureLabel = document.getElementById('creatureLabel');
+  const keyOverlay = document.getElementById('keyOverlay');
+  const keyInput = document.getElementById('keyInput');
+  const keySaveBtn = document.getElementById('keySaveBtn');
+  const keyCancelBtn = document.getElementById('keyCancelBtn');
+  let aiEnabled = localStorage.getItem(AI_ON_STORAGE) === '1';
+  function refreshAiBtn() { aiToggleBtn.classList.toggle('on', aiEnabled); }
+  refreshAiBtn();
+
+  function openKeyOverlay() {
+    keyInput.value = localStorage.getItem(AI_KEY_STORAGE) || '';
+    keyOverlay.classList.add('show');
+    setTimeout(() => keyInput.focus(), 50);
+  }
+  function closeKeyOverlay() { keyOverlay.classList.remove('show'); }
+
+  aiToggleBtn.addEventListener('click', () => {
+    const key = localStorage.getItem(AI_KEY_STORAGE);
+    if (!key) { openKeyOverlay(); return; }
+    aiEnabled = !aiEnabled;
+    localStorage.setItem(AI_ON_STORAGE, aiEnabled ? '1' : '0');
+    refreshAiBtn();
+  });
+  aiToggleBtn.addEventListener('dblclick', () => openKeyOverlay());
+
+  keyCancelBtn.addEventListener('click', closeKeyOverlay);
+  keySaveBtn.addEventListener('click', () => {
+    const v = keyInput.value.trim();
+    if (!v) { closeKeyOverlay(); return; }
+    localStorage.setItem(AI_KEY_STORAGE, v);
+    aiEnabled = true;
+    localStorage.setItem(AI_ON_STORAGE, '1');
+    refreshAiBtn();
+    closeKeyOverlay();
+  });
+  keyOverlay.addEventListener('click', e => { if (e.target === keyOverlay) closeKeyOverlay(); });
+
+  function closeLoop(pts) { return [...pts, { ...pts[0] }]; }
+  function ellipsePts(cx, cy, rx, ry, n) {
+    const pts = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      pts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
+    }
+    return closeLoop(pts);
+  }
+
+  // Sagome di riferimento (coordinate locali, scala nominale ~160px)
+  const ANIMAL_TEMPLATES = {
+    gatto: [
+      ellipsePts(0, 10, 55, 36, 16),
+      closeLoop([{ x: -34, y: -16 }, { x: -26, y: -52 }, { x: -12, y: -20 }]),
+      closeLoop([{ x: 12, y: -20 }, { x: 26, y: -52 }, { x: 34, y: -16 }]),
+      [{ x: 50, y: 18 }, { x: 76, y: 2 }, { x: 86, y: -28 }, { x: 78, y: -52 }],
+      [{ x: -34, y: 42 }, { x: -37, y: 68 }], [{ x: -12, y: 44 }, { x: -14, y: 70 }],
+      [{ x: 12, y: 44 }, { x: 14, y: 70 }], [{ x: 34, y: 42 }, { x: 37, y: 68 }]
+    ],
+    cane: [
+      ellipsePts(0, 10, 58, 38, 16),
+      [{ x: -30, y: -20 }, { x: -48, y: 2 }, { x: -30, y: 14 }],
+      [{ x: 56, y: 6 }, { x: 80, y: 18 }, { x: 70, y: 36 }],
+      [{ x: -36, y: 44 }, { x: -40, y: 70 }], [{ x: -12, y: 46 }, { x: -14, y: 72 }],
+      [{ x: 12, y: 46 }, { x: 14, y: 72 }], [{ x: 36, y: 44 }, { x: 40, y: 70 }]
+    ],
+    uccello: [
+      ellipsePts(0, 0, 40, 30, 14),
+      closeLoop([{ x: 36, y: -6 }, { x: 62, y: 0 }, { x: 36, y: 8 }]),
+      [{ x: -8, y: -12 }, { x: -46, y: -28 }, { x: -58, y: -6 }],
+      [{ x: -34, y: 8 }, { x: -62, y: -4 }, { x: -70, y: 10 }],
+      [{ x: -4, y: 26 }, { x: -7, y: 48 }], [{ x: 14, y: 26 }, { x: 11, y: 48 }]
+    ],
+    pesce: [
+      ellipsePts(0, 0, 60, 26, 16),
+      closeLoop([{ x: -56, y: 0 }, { x: -84, y: -22 }, { x: -84, y: 22 }]),
+      [{ x: -8, y: -24 }, { x: 6, y: -46 }, { x: 20, y: -24 }],
+      [{ x: -4, y: 24 }, { x: 10, y: 40 }]
+    ],
+    tartaruga: [
+      ellipsePts(0, 0, 50, 36, 16),
+      ellipsePts(66, 0, 18, 13, 10),
+      [{ x: -34, y: 28 }, { x: -46, y: 50 }], [{ x: 34, y: 28 }, { x: 46, y: 50 }],
+      [{ x: -34, y: -28 }, { x: -46, y: -50 }], [{ x: 34, y: -28 }, { x: 46, y: -50 }],
+      [{ x: -48, y: 0 }, { x: -64, y: 4 }]
+    ],
+    ragno: [
+      ellipsePts(0, 0, 28, 22, 12),
+      [{ x: -20, y: -10 }, { x: -52, y: -34 }], [{ x: -24, y: 0 }, { x: -60, y: -4 }],
+      [{ x: -20, y: 10 }, { x: -52, y: 34 }], [{ x: -14, y: 18 }, { x: -36, y: 50 }],
+      [{ x: 20, y: -10 }, { x: 52, y: -34 }], [{ x: 24, y: 0 }, { x: 60, y: -4 }],
+      [{ x: 20, y: 10 }, { x: 52, y: 34 }], [{ x: 14, y: 18 }, { x: 36, y: 50 }]
+    ]
+  };
+
+  function buildAnimalStrokes(animal, center, size) {
+    const scale = size / 160;
+    return ANIMAL_TEMPLATES[animal].map(strokePts =>
+      strokePts.map(p => ({ x: center.x + p.x * scale, y: center.y + p.y * scale }))
+    );
+  }
+
+  function computeBBox(strokes) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    strokes.forEach(s => s.pts.forEach(p => {
+      if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+    }));
+    return { minX, minY, maxX, maxY };
+  }
+
+  function captureCropDataUrl(strokes, bbox) {
+    const padding = 24;
+    const w = Math.max(1, bbox.maxX - bbox.minX + padding * 2);
+    const h = Math.max(1, bbox.maxY - bbox.minY + padding * 2);
+    const off = document.createElement('canvas');
+    off.width = w; off.height = h;
+    const octx = off.getContext('2d');
+    octx.fillStyle = '#16181d'; octx.fillRect(0, 0, w, h);
+    octx.translate(padding - bbox.minX, padding - bbox.minY);
+    strokes.forEach(s => {
+      if (s.pts.length < 2) return;
+      octx.beginPath();
+      octx.moveTo(s.pts[0].x, s.pts[0].y);
+      s.pts.forEach(p => octx.lineTo(p.x, p.y));
+      octx.strokeStyle = '#ffffff';
+      octx.lineWidth = 7; octx.lineCap = 'round'; octx.lineJoin = 'round';
+      octx.stroke();
+    });
+    return off.toDataURL('image/png');
+  }
+
+  async function recognizeDrawing(dataUrl) {
+    const key = localStorage.getItem(AI_KEY_STORAGE);
+    if (!key) return null;
+    const prompt = `Guarda questo scarabocchio disegnato a mano (linee bianche su sfondo scuro). Se assomiglia abbastanza a uno di questi animali: ${ANIMAL_LIST.join(', ')} — rispondi SOLO con quella parola in minuscolo, nient'altro. Se non assomiglia chiaramente a nessuno di questi, rispondi solo: nessuno`;
+    try {
+      const res = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: NVIDIA_MODEL,
+          messages: [{
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: dataUrl } }
+            ]
+          }],
+          max_tokens: 10,
+          temperature: 0.1
+        })
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const txt = (data.choices?.[0]?.message?.content || '').toLowerCase();
+      return ANIMAL_LIST.find(a => txt.includes(a)) || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // ================= INPUT: DISEGNO (multi-tratto con countdown) =================
+  const creatures = [];
+  const PENDING_MS = 10000;
+
+  let drawing = false;
+  let currentStroke = [];
+  let pendingStrokes = [];
+  let countdownActive = false;
+  let countdownEndsAt = 0;
+
+  function pos(e) {
+    const t = e.touches ? e.touches[0] : e;
+    return { x: t.clientX, y: t.clientY };
+  }
+
+  function showPanel() {
+    pendingPanel.classList.add('show');
+  }
+  function hidePanel() {
+    pendingPanel.classList.remove('show');
+  }
+
+  function startOrResetCountdown() {
+    countdownActive = true;
+    countdownEndsAt = performance.now() + PENDING_MS;
+    cancelCountdownBtn.classList.remove('hidden');
+  }
+
+  let finalizing = false;
+  async function finalizePending() {
+    if (pendingStrokes.length === 0 || finalizing) return;
+    finalizing = true;
+    countdownActive = false;
+
+    if (aiEnabled && localStorage.getItem(AI_KEY_STORAGE)) {
+      pendingText.textContent = '🧠 Sto guardando...';
+      cancelCountdownBtn.classList.add('hidden');
+      finalizeBtn.disabled = true;
+
+      const strokesSnapshot = pendingStrokes;
+      const bbox = computeBBox(strokesSnapshot);
+      const img = captureCropDataUrl(strokesSnapshot, bbox);
+      const animal = await recognizeDrawing(img);
+
+      finalizeBtn.disabled = false;
+      if (animal && pendingStrokes === strokesSnapshot) {
+        const center = { x: (bbox.minX + bbox.maxX) / 2, y: (bbox.minY + bbox.maxY) / 2 };
+        const size = Math.max(bbox.maxX - bbox.minX, bbox.maxY - bbox.minY, 70);
+        const strokes = buildAnimalStrokes(animal, center, size);
+        const c = new Creature(strokes, ANIMAL_COLORS[animal]);
+        if (c.alive) {
+          c.label = ANIMAL_LABELS[animal];
+          c.labelUntil = performance.now() + 2600;
+          creatures.push(c);
+        }
+        pendingStrokes = [];
+        hidePanel();
+        hint.style.opacity = '1';
+        finalizing = false;
+        return;
+      }
+      if (pendingStrokes !== strokesSnapshot) { finalizing = false; return; } // nel frattempo l'utente ha ripreso a disegnare
+      // nessun animale riconosciuto: prosegue sotto con la modalita' fisica normale
+    }
+
+    const c = new Creature(pendingStrokes.map(s => s.pts), pendingStrokes[0].color);
+    if (c.alive) creatures.push(c);
+    pendingStrokes = [];
+    hidePanel();
+    hint.style.opacity = '1';
+    finalizing = false;
+  }
+
+  cancelCountdownBtn.addEventListener('click', () => {
+    countdownActive = false; // continua a disegnare senza fretta
+    cancelCountdownBtn.classList.add('hidden');
+    pendingText.textContent = 'In pausa — continua a disegnare';
+  });
+  finalizeBtn.addEventListener('click', () => finalizePending());
+
+  canvas.addEventListener('pointerdown', e => {
+    const p = pos(e);
+    const hit = creatures.find(c => c.alive && dist(c.centerPoint, p) < c.radius * 1.3);
+    if (hit) { hit.fleeFrom(p.x, p.y); return; }
+
+    drawing = true;
+    currentStroke = [p];
+    hint.style.opacity = '0';
+    hidePanel();
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!drawing) return;
+    currentStroke.push(pos(e));
+  });
+  function endStroke() {
+    if (!drawing) return;
+    drawing = false;
+    if (currentStroke.length > 4) {
+      pendingStrokes.push({ pts: currentStroke, color: currentColor });
+      startOrResetCountdown();
+      showPanel();
+    }
+    currentStroke = [];
+  }
+  canvas.addEventListener('pointerup', endStroke);
+  canvas.addEventListener('pointercancel', endStroke);
+
+  document.getElementById('clearBtn').addEventListener('click', () => {
+    creatures.length = 0;
+    pendingStrokes = [];
+    countdownActive = false;
+    hidePanel();
+    hint.style.opacity = '1';
+  });
+
+  // ================= LOOP =================
+  let last = performance.now();
+  function frame(now) {
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+
+    creatures.forEach(c => { c.update(now); c.draw(ctx); });
+
+    const labeled = creatures.find(c => c.label && now < c.labelUntil);
+    if (labeled) {
+      creatureLabel.textContent = labeled.label;
+      creatureLabel.style.left = labeled.centerPoint.x + 'px';
+      creatureLabel.style.top = (labeled.centerPoint.y - labeled.radius - 10) + 'px';
+      creatureLabel.style.opacity = '1';
+    } else {
+      creatureLabel.style.opacity = '0';
+    }
+
+    // i tratti gia' disegnati in questa sessione restano visibili durante
+    // tutta l'attesa, cosi' vedi sempre quello che hai disegnato finora
+    pendingStrokes.forEach(s => {
+      if (s.pts.length < 2) return;
+      ctx.beginPath();
+      ctx.moveTo(s.pts[0].x, s.pts[0].y);
+      s.pts.forEach(p => ctx.lineTo(p.x, p.y));
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.stroke();
+    });
+
+    if (drawing && currentStroke.length > 1) {
+      ctx.beginPath();
+      ctx.moveTo(currentStroke[0].x, currentStroke[0].y);
+      currentStroke.forEach(p => ctx.lineTo(p.x, p.y));
+      ctx.strokeStyle = currentColor;
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+
+    if (countdownActive && pendingStrokes.length > 0 && !drawing) {
+      const remaining = Math.max(0, countdownEndsAt - now);
+      pendingText.textContent = `Si anima tra ${Math.ceil(remaining / 1000)}s`;
+      if (remaining <= 0) finalizePending();
+    } else if (!countdownActive && pendingStrokes.length > 0) {
+      pendingText.textContent = 'In pausa — continua a disegnare';
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
